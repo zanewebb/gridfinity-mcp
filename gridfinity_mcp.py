@@ -111,7 +111,7 @@ class BoxInput(BaseModel):
 
     length_u: int = Field(..., description="Length in 42 mm grid units (X). e.g. 3 = 126 mm", ge=1, le=20)
     width_u: int = Field(..., description="Width in 42 mm grid units (Y). e.g. 2 = 84 mm", ge=1, le=20)
-    height_u: int = Field(..., description="Height in 7 mm units (Z), excluding the ~4.4 mm stacking lip. e.g. 5 = 35 mm", ge=1, le=30)
+    height_u: float = Field(..., description="Height in 7 mm units (Z). Fractional values are allowed to match a target depth (e.g. 6.6 -> ~50 mm tall total); non-integer heights fit drawers but won't stack on standard lips. e.g. 5 = 35 mm", gt=0, le=30)
     length_div: int = Field(default=0, description="Number of internal divider walls along the length (creates length_div+1 compartments). 0 = none.", ge=0, le=15)
     width_div: int = Field(default=0, description="Number of internal divider walls along the width. 0 = none.", ge=0, le=15)
     holes: bool = Field(default=False, description="Add bottom holes for magnets/screws.")
