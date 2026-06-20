@@ -78,3 +78,18 @@ This keeps the freestanding utensil organizer and fills the rest:
 - v1 covers box, baseplate, and drawer spacer. `GridfinityRuggedBox` (lidded cases)
   and a custom grid-unit option are easy follow-ups.
 - Generation is CPU-bound; large/complex models take a few seconds.
+
+## Troubleshooting
+
+**`AttributeError: 'TopoDS_*' object has no attribute 'HashCode'` when rendering.**
+This means CadQuery and its OpenCascade kernel (`cadquery-ocp`) are a mismatched
+pair — OpenCascade 7.8+ removed `HashCode`, which older CadQuery still calls. Fix
+by letting pip resolve them together (`pip install cqgridfinity`) or by pinning a
+matched pair, e.g. `cadquery==2.7.0` with `cadquery-ocp==7.8.1.x`. Don't install a
+newer `cadquery-ocp` than your CadQuery version supports.
+
+**`ModuleNotFoundError: No module named 'nlopt'` / nlopt fails to build.**
+CadQuery needs `nlopt`, which ships prebuilt wheels for mainstream desktop
+platforms. On an unusual arch with no wheel it tries to build from source and
+needs `cmake` + a C/C++ toolchain. Use a platform with a prebuilt wheel, or
+install the build tools.
