@@ -93,3 +93,10 @@ CadQuery needs `nlopt`, which ships prebuilt wheels for mainstream desktop
 platforms. On an unusual arch with no wheel it tries to build from source and
 needs `cmake` + a C/C++ toolchain. Use a platform with a prebuilt wheel, or
 install the build tools.
+
+## Bundled skill
+
+`skills/gridfinity/` is a Claude skill that captures the custom-pitch
+drawer-fitting workflow and bundles `scripts/check_fit.py` (measure exported
+STLs, verify bins seat on baseplates, sanity-check drawer fit). Install it via
+your client's skill/capabilities settings, or package it with skill-creator.
