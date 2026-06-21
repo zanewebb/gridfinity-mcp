@@ -34,15 +34,51 @@ try:
         GridfinityBaseplate,
         GridfinityDrawerSpacer,
     )
+    # Submodules bind the grid pitch (GRU) at import; we patch them per-call to
+    # support a custom square size (see _grid_pitch).
+    import cqgridfinity.gf_box as _gf_box
+    import cqgridfinity.gf_baseplate as _gf_baseplate
+    import cqgridfinity.gf_obj as _gf_obj
+    import cqgridfinity.gf_drawer as _gf_drawer
     try:
-        from cqgridfinity.gf_constants import GRU, GR_BASE_HEIGHT, GRHU
-    except Exception:  # constant module name/location varies by version
-        GRU, GR_BASE_HEIGHT, GRHU = 42.0, 5.0, 7.0
+        from cqgridfinity.constants import GRHU  # 7 mm Z unit (pitch-independent)
+    except Exception:
+        GRHU = 7.0
+    _PITCH_MODULES = (_gf_box, _gf_baseplate, _gf_obj, _gf_drawer)
+    GRU = 42.0
     _IMPORT_ERROR = None
 except Exception as e:  # pragma: no cover - surfaced at call time
     GridfinityBox = GridfinityBaseplate = GridfinityDrawerSpacer = None
-    GRU, GR_BASE_HEIGHT, GRHU = 42.0, 5.0, 7.0
+    _PITCH_MODULES = ()
+    GRU, GRHU = 42.0, 7.0
     _IMPORT_ERROR = e
+
+import contextlib
+
+DEFAULT_PITCH = 42.0  # standard Gridfinity square size (mm)
+
+
+@contextlib.contextmanager
+def _grid_pitch(grid_mm: float):
+    """Temporarily set the Gridfinity square size (pitch) for the geometry engine.
+
+    cqgridfinity bakes the 42 mm pitch into module globals at import. We override
+    GRU / GRU2 / GRU_CUT across the relevant submodules for the duration of one
+    build, then restore — so a custom pitch never leaks between tool calls. The
+    foot profile and 7 mm Z height are independent of pitch, so a custom square
+    still seats like standard Gridfinity within the same pitch family.
+    """
+    saved = [(m.GRU, m.GRU2, m.GRU_CUT) for m in _PITCH_MODULES]
+    try:
+        for m in _PITCH_MODULES:
+            m.GRU = grid_mm
+            m.GRU2 = grid_mm / 2.0
+            m.GRU_CUT = grid_mm + 0.2
+        yield
+    finally:
+        for m, (a, b, c) in zip(_PITCH_MODULES, saved):
+            m.GRU, m.GRU2, m.GRU_CUT = a, b, c
+
 
 mcp = FastMCP("gridfinity_mcp")
 
@@ -120,6 +156,7 @@ class BoxInput(BaseModel):
     labels: bool = Field(default=False, description="Add a label shelf along each compartment.")
     no_lip: bool = Field(default=False, description="Remove the top stacking lip (a plain open box).")
     solid: bool = Field(default=False, description="Make a solid block (e.g. as a base for a custom cutout) instead of a hollow bin.")
+    grid_mm: float = Field(default=DEFAULT_PITCH, description="Square grid size (cell pitch) in mm. Default 42 (standard Gridfinity). Use a custom value (12-70) to fit non-42 drawer widths, e.g. 38.75 -> 2 cells = 77.5 mm. Bins/baseplates of the SAME grid_mm interoperate; they are NOT compatible with standard 42 mm parts. Height (7 mm Z) is unaffected.", ge=12.0, le=70.0)
     export_format: ExportFormat = Field(default=ExportFormat.STL, description="Output format: 'stl', 'step', or 'both'.")
     filename_prefix: Optional[str] = Field(default=None, description="Optional filename prefix. If omitted a descriptive name is generated.", max_length=60)
 
@@ -132,6 +169,7 @@ class BaseplateInput(BaseModel):
     width_u: int = Field(..., description="Width in 42 mm grid units (Y).", ge=1, le=30)
     corner_screws: bool = Field(default=False, description="Add countersunk corner screw tabs to fasten the plate down.")
     ext_depth: float = Field(default=0.0, description="Extra base depth in mm for magnet/weight pockets (0 = standard thin plate; values are clamped to >=5 mm when used).", ge=0.0, le=20.0)
+    grid_mm: float = Field(default=DEFAULT_PITCH, description="Square grid size (cell pitch) in mm. Default 42. Must match the grid_mm of the bins that will sit on this plate. Use 12-70 to fit non-42 drawer zones.", ge=12.0, le=70.0)
     export_format: ExportFormat = Field(default=ExportFormat.STL, description="Output format: 'stl', 'step', or 'both'.")
     filename_prefix: Optional[str] = Field(default=None, description="Optional filename prefix.", max_length=60)
 
@@ -200,24 +238,25 @@ async def gridfinity_generate_box(params: BoxInput) -> str:
         return err
     try:
         def _build():
-            box = GridfinityBox(
-                params.length_u, params.width_u, params.height_u,
-                length_div=params.length_div,
-                width_div=params.width_div,
-                holes=params.holes,
-                unsupported_holes=params.unsupported_holes,
-                scoops=params.scoops,
-                labels=params.labels,
-                no_lip=params.no_lip,
-                solid=params.solid,
-            )
-            files = _save(box, params.export_format, params.filename_prefix)
-            return files
+            with _grid_pitch(params.grid_mm):
+                box = GridfinityBox(
+                    params.length_u, params.width_u, params.height_u,
+                    length_div=params.length_div,
+                    width_div=params.width_div,
+                    holes=params.holes,
+                    unsupported_holes=params.unsupported_holes,
+                    scoops=params.scoops,
+                    labels=params.labels,
+                    no_lip=params.no_lip,
+                    solid=params.solid,
+                )
+                return _save(box, params.export_format, params.filename_prefix)
         files = await asyncio.to_thread(_build)
         compartments = (params.length_div + 1) * (params.width_div + 1)
         summary = {
             "grid_units": f"{params.length_u}x{params.width_u}x{params.height_u}",
-            "outer_mm": [round(params.length_u * GRU, 1), round(params.width_u * GRU, 1), round(params.height_u * GRHU, 1)],
+            "grid_mm": params.grid_mm,
+            "outer_mm": [round(params.length_u * params.grid_mm, 1), round(params.width_u * params.grid_mm, 1), round(params.height_u * GRHU + 3.8, 1)],
             "compartments": compartments,
         }
         return _result("box", files, summary)
@@ -267,17 +306,18 @@ async def gridfinity_generate_baseplate(params: BaseplateInput) -> str:
         return err
     try:
         def _build():
-            bp = GridfinityBaseplate(
-                params.length_u, params.width_u,
-                corner_screws=params.corner_screws,
-                ext_depth=params.ext_depth,
-            )
-            files = _save(bp, params.export_format, params.filename_prefix)
-            return files
+            with _grid_pitch(params.grid_mm):
+                bp = GridfinityBaseplate(
+                    params.length_u, params.width_u,
+                    corner_screws=params.corner_screws,
+                    ext_depth=params.ext_depth,
+                )
+                return _save(bp, params.export_format, params.filename_prefix)
         files = await asyncio.to_thread(_build)
         summary = {
             "grid_units": f"{params.length_u}x{params.width_u}",
-            "outer_mm": [round(params.length_u * GRU, 1), round(params.width_u * GRU, 1)],
+            "grid_mm": params.grid_mm,
+            "outer_mm": [round(params.length_u * params.grid_mm, 1), round(params.width_u * params.grid_mm, 1)],
         }
         return _result("baseplate", files, summary)
     except Exception as e:
